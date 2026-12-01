@@ -1,0 +1,70 @@
+{
+  "source": "AFDC Alternative Fuel Stations API v1",
+  "api_url": "https://developer.nlr.gov/api/alt-fuel-stations/v1.json",
+  "query_params": {
+    "fuel_type": "ELEC",
+    "country": "US",
+    "access": "public",
+    "status": "E",
+    "ev_charging_level": "dc_fast",
+    "limit": "all"
+  },
+  "fetched_from": "live API",
+  "fetched_at_utc": "2026-12-01T19:21:47Z",
+  "csv_file": "us_dc_fast_chargers.csv",
+  "csv_sha256": "23ba3f1221e75cc33077cae0c0af30dc836bb0f19e1bedb1d7617b61cdd917d0",
+  "columns": [
+    "id",
+    "station_name",
+    "street_address",
+    "city",
+    "state",
+    "zip",
+    "latitude",
+    "longitude",
+    "ev_network",
+    "ev_dc_fast_num",
+    "ev_connector_types",
+    "power_kw",
+    "power_kw_is_imputed",
+    "power_kw_ccs",
+    "power_kw_nacs",
+    "power_kw_chademo"
+  ],
+  "raw_records": 16069,
+  "clean_records": 15995,
+  "dropped": {
+    "outside_conus_bbox": 74
+  },
+  "imputed_count": 63,
+  "imputed_pct": 0.394,
+  "imputed_by_rule": {
+    "rule_a_network_median": 43,
+    "rule_b_implausibly_low_default_50kw": 20
+  },
+  "imputed_by_network": {
+    "CHAEVI": 8,
+    "CHARGELAB": 1,
+    "EVGATEWAY": 1,
+    "FORD_CHARGE": 1,
+    "Non-Networked": 2,
+    "RED_E": 10,
+    "Tesla": 12,
+    "ZEFNET": 28
+  },
+  "network_median_kw_used": {
+    "Non-Networked": 50.0,
+    "RED_E": 160.3,
+    "Tesla": 250.0,
+    "ZEFNET": 50.0
+  },
+  "power_tiers": {
+    "<50 kW": 761,
+    "50-149 kW": 6341,
+    "150-249 kW": 2915,
+    "250-349 kW": 2994,
+    "350+ kW": 2984
+  },
+  "states": 49,
+  "networks": 76
+}

@@ -1,0 +1,11 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+# Raw API responses are ~70 MB; only the cleaned snapshot is committed.
+data/raw/
+*.raw.json
+benchmark_output/
+.claude/
