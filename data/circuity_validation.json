@@ -1,0 +1,233 @@
+{
+  "generated_at_utc": "2026-12-01T18:58:53Z",
+  "source": "OSRM public demo server (router.project-osrm.org), driving profile",
+  "pairs": 24,
+  "circuity_mean": 1.1555,
+  "circuity_median": 1.1532,
+  "circuity_min": 1.0445,
+  "circuity_max": 1.4069,
+  "speed_mean_mph": 54.9,
+  "speed_median_mph": 54.2,
+  "model_circuity": 1.18,
+  "model_speed_mph": 65.0,
+  "model_distance_abs_error_mean_pct": 5.19,
+  "model_distance_abs_error_max_pct": 16.13,
+  "routes": [
+    {
+      "origin": "Ann Arbor, MI",
+      "destination": "New York, NY",
+      "great_circle_miles": 515.1,
+      "osrm_road_miles": 612.5,
+      "osrm_drive_minutes": 697.2,
+      "circuity": 1.189,
+      "avg_speed_mph": 52.7
+    },
+    {
+      "origin": "Ann Arbor, MI",
+      "destination": "Chicago, IL",
+      "great_circle_miles": 201.2,
+      "osrm_road_miles": 240.5,
+      "osrm_drive_minutes": 273.0,
+      "circuity": 1.1949,
+      "avg_speed_mph": 52.8
+    },
+    {
+      "origin": "Denver, CO",
+      "destination": "Salt Lake City, UT",
+      "great_circle_miles": 370.6,
+      "osrm_road_miles": 521.4,
+      "osrm_drive_minutes": 540.1,
+      "circuity": 1.4069,
+      "avg_speed_mph": 57.9
+    },
+    {
+      "origin": "Chicago, IL",
+      "destination": "Austin, TX",
+      "great_circle_miles": 979.5,
+      "osrm_road_miles": 1161.1,
+      "osrm_drive_minutes": 1230.7,
+      "circuity": 1.1854,
+      "avg_speed_mph": 56.6
+    },
+    {
+      "origin": "Los Angeles, CA",
+      "destination": "Phoenix, AZ",
+      "great_circle_miles": 356.8,
+      "osrm_road_miles": 372.7,
+      "osrm_drive_minutes": 402.3,
+      "circuity": 1.0445,
+      "avg_speed_mph": 55.6
+    },
+    {
+      "origin": "Seattle, WA",
+      "destination": "Bozeman, MT",
+      "great_circle_miles": 551.3,
+      "osrm_road_miles": 678.3,
+      "osrm_drive_minutes": 713.9,
+      "circuity": 1.2304,
+      "avg_speed_mph": 57.0
+    },
+    {
+      "origin": "Atlanta, GA",
+      "destination": "Miami, FL",
+      "great_circle_miles": 606.4,
+      "osrm_road_miles": 661.4,
+      "osrm_drive_minutes": 722.8,
+      "circuity": 1.0907,
+      "avg_speed_mph": 54.9
+    },
+    {
+      "origin": "Minneapolis, MN",
+      "destination": "Billings, MT",
+      "great_circle_miles": 740.4,
+      "osrm_road_miles": 840.2,
+      "osrm_drive_minutes": 852.4,
+      "circuity": 1.1349,
+      "avg_speed_mph": 59.1
+    },
+    {
+      "origin": "Boston, MA",
+      "destination": "Washington, DC",
+      "great_circle_miles": 393.7,
+      "osrm_road_miles": 438.3,
+      "osrm_drive_minutes": 556.0,
+      "circuity": 1.1132,
+      "avg_speed_mph": 47.3
+    },
+    {
+      "origin": "Dallas, TX",
+      "destination": "Denver, CO",
+      "great_circle_miles": 662.6,
+      "osrm_road_miles": 795.1,
+      "osrm_drive_minutes": 860.0,
+      "circuity": 1.1999,
+      "avg_speed_mph": 55.5
+    },
+    {
+      "origin": "San Francisco, CA",
+      "destination": "Los Angeles, CA",
+      "great_circle_miles": 347.4,
+      "osrm_road_miles": 380.8,
+      "osrm_drive_minutes": 426.4,
+      "circuity": 1.0962,
+      "avg_speed_mph": 53.6
+    },
+    {
+      "origin": "Portland, OR",
+      "destination": "Boise, ID",
+      "great_circle_miles": 344.6,
+      "osrm_road_miles": 431.2,
+      "osrm_drive_minutes": 476.0,
+      "circuity": 1.2511,
+      "avg_speed_mph": 54.4
+    },
+    {
+      "origin": "Nashville, TN",
+      "destination": "Atlanta, GA",
+      "great_circle_miles": 214.9,
+      "osrm_road_miles": 246.7,
+      "osrm_drive_minutes": 279.1,
+      "circuity": 1.148,
+      "avg_speed_mph": 53.0
+    },
+    {
+      "origin": "Kansas City, MO",
+      "destination": "Denver, CO",
+      "great_circle_miles": 557.2,
+      "osrm_road_miles": 604.5,
+      "osrm_drive_minutes": 619.6,
+      "circuity": 1.0849,
+      "avg_speed_mph": 58.5
+    },
+    {
+      "origin": "Houston, TX",
+      "destination": "New Orleans, LA",
+      "great_circle_miles": 317.7,
+      "osrm_road_miles": 348.1,
+      "osrm_drive_minutes": 387.0,
+      "circuity": 1.0955,
+      "avg_speed_mph": 54.0
+    },
+    {
+      "origin": "Las Vegas, NV",
+      "destination": "Salt Lake City, UT",
+      "great_circle_miles": 362.6,
+      "osrm_road_miles": 420.0,
+      "osrm_drive_minutes": 427.8,
+      "circuity": 1.1584,
+      "avg_speed_mph": 58.9
+    },
+    {
+      "origin": "Chicago, IL",
+      "destination": "Minneapolis, MN",
+      "great_circle_miles": 354.6,
+      "osrm_road_miles": 412.1,
+      "osrm_drive_minutes": 465.5,
+      "circuity": 1.1624,
+      "avg_speed_mph": 53.1
+    },
+    {
+      "origin": "Pittsburgh, PA",
+      "destination": "Philadelphia, PA",
+      "great_circle_miles": 257.1,
+      "osrm_road_miles": 304.7,
+      "osrm_drive_minutes": 345.3,
+      "circuity": 1.1851,
+      "avg_speed_mph": 52.9
+    },
+    {
+      "origin": "St. Louis, MO",
+      "destination": "Oklahoma City, OK",
+      "great_circle_miles": 458.6,
+      "osrm_road_miles": 498.8,
+      "osrm_drive_minutes": 537.7,
+      "circuity": 1.0878,
+      "avg_speed_mph": 55.7
+    },
+    {
+      "origin": "Charlotte, NC",
+      "destination": "Jacksonville, FL",
+      "great_circle_miles": 341.5,
+      "osrm_road_miles": 382.6,
+      "osrm_drive_minutes": 426.0,
+      "circuity": 1.1203,
+      "avg_speed_mph": 53.9
+    },
+    {
+      "origin": "Cleveland, OH",
+      "destination": "Boston, MA",
+      "great_circle_miles": 549.6,
+      "osrm_road_miles": 640.4,
+      "osrm_drive_minutes": 749.9,
+      "circuity": 1.1652,
+      "avg_speed_mph": 51.2
+    },
+    {
+      "origin": "El Paso, TX",
+      "destination": "San Antonio, TX",
+      "great_circle_miles": 501.8,
+      "osrm_road_miles": 551.6,
+      "osrm_drive_minutes": 534.6,
+      "circuity": 1.0991,
+      "avg_speed_mph": 61.9
+    },
+    {
+      "origin": "Sacramento, CA",
+      "destination": "Portland, OR",
+      "great_circle_miles": 482.9,
+      "osrm_road_miles": 579.5,
+      "osrm_drive_minutes": 668.1,
+      "circuity": 1.2001,
+      "avg_speed_mph": 52.0
+    },
+    {
+      "origin": "Omaha, NE",
+      "destination": "Chicago, IL",
+      "great_circle_miles": 431.3,
+      "osrm_road_miles": 468.7,
+      "osrm_drive_minutes": 520.9,
+      "circuity": 1.0869,
+      "avg_speed_mph": 54.0
+    }
+  ]
+}
