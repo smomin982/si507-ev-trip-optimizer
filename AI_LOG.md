@@ -208,6 +208,38 @@ the README commands in a fresh copy of the repository.
 
 ---
 
+## Entry 7 — Visual redesign of the app
+
+**Date:** 2026-12-02
+
+**What I asked the model to do:**
+The app worked but looked like default Streamlit. I asked for it to look more professional.
+
+**What I kept, what I changed, and why:**
+
+* *Direction the model chose:* take the look from the subject rather than a generic dashboard skin. The
+  sidebar is styled as a U.S. highway guide sign (white on sign green, white inset border, yellow accent)
+  and the whole app is set in Overpass, the open-source descendant of the Highway Gothic road-sign
+  typeface. The main area is plain "paper" with ruled sections instead of boxed cards.
+* *Changed — the result is stated in a sentence.* The row of KPI tiles was replaced by a verdict
+  ("The optimizer arrives 1 h 17 min sooner", plus why), a strip map showing both plans' stops by mile
+  marker, and one ruled comparison table. The other two views open with a verdict sentence as well.
+* *Changed — one fixed light theme* in `.streamlit/config.toml`, so charts and page chrome always agree.
+  This removed the earlier light/dark mismatch. Emoji and "1 · 2 · 3" numbering were removed from titles.
+* *Added:* `src/ui.py` (stylesheet and HTML builders, no Streamlit import, all dynamic text HTML-escaped)
+  with tests for the verdict wording, escaping, and that the stylesheet and theme file use the same colours.
+* *Fixed along the way:* Streamlit's font setting accepts no fallback after a font URL (the first attempt
+  rendered serif), so the system sans-serif fallback is declared in CSS; replaced the deprecated
+  `use_container_width` argument; and corrected a number I had rounded wrongly in SPEC.md and in the video
+  script — the optimizer drives **3.5** miles further on Denver → Salt Lake City, not 4.
+* *Trade-offs:* the app no longer follows the system dark mode, and the typeface needs internet (it falls
+  back to the system sans-serif offline). Streamlit 1.50 or newer is now required for the theme options.
+
+**My notes:**
+> ✍️ TODO — Does the highway-sign look fit how I want to present this? Anything to tone down?
+
+---
+
 ## Template for the next entry
 
 ```

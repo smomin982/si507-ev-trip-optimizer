@@ -48,7 +48,7 @@ Expected last line: `OK: committed snapshot matches its metadata and passes ever
 pytest
 ```
 
-Expected: `261 passed` in about 15 seconds. The tests block network access, so this works with no
+Expected: `266 passed` in about 15 seconds. The tests block network access, so this works with no
 internet connection.
 
 The falsification test from SPEC.md section 4, on its own and verbose:
@@ -82,20 +82,20 @@ python -m src.benchmarks --quick
 streamlit run app.py
 ```
 
-Then open http://localhost:8501. Pick a mode in the sidebar:
+Then open http://localhost:8501. Pick a view in the sidebar:
 
-| Mode | What it does |
+| View | What it does |
 |---|---|
-| **1 · Trip Optimizer** | State-Space Dijkstra vs. greedy for one trip: KPI cards, route map with stops coloured by charger speed, battery sawtooth chart, stop-by-stop table |
-| **2 · Charger Deserts** | Corridor resilience using the KD-tree: charger density, largest gap, deserts a vehicle cannot cross, single-point-of-failure stations, speed histogram |
-| **3 · Trade-Off & DS&A Lab** | (A) why a stop and charge level were chosen — trip time vs. departure charge, and nearby 50/150/350 kW alternatives; (B) KD-tree vs. linear-scan benchmark, runnable live, and the routing results table |
+| **Trip optimizer** | State-Space Dijkstra vs. greedy for one trip: KPI cards, route map with stops coloured by charger speed, battery sawtooth chart, stop-by-stop table |
+| **Charger deserts** | Corridor resilience using the KD-tree: charger density, largest gap, deserts a vehicle cannot cross, single-point-of-failure stations, speed histogram |
+| **Trade-off lab** | (A) why a stop and charge level were chosen — trip time vs. departure charge, and nearby 50/150/350 kW alternatives; (B) KD-tree vs. linear-scan benchmark, runnable live, and the routing results table |
 
 Good first things to try:
 
-* Mode 1, **Denver → Salt Lake City**, Hyundai Ioniq 5 — the optimizer saves about 77 minutes by using
+* Trip optimizer, **Denver → Salt Lake City**, Hyundai Ioniq 5 — the optimizer saves about 77 minutes by using
   250/350 kW chargers instead of the 50–62 kW ones greedy picks.
-* Mode 1, **Chicago → Austin**, Nissan Leaf — greedy strands the car; the optimizer arrives.
-* Mode 2, **Seattle → Bozeman**, minimum charger power ≥ 350 kW — watch deserts appear.
+* Trip optimizer, **Chicago → Austin**, Nissan Leaf — greedy strands the car; the optimizer arrives.
+* Charger deserts, **Seattle → Bozeman**, charger power 350 kW or more — watch deserts appear.
 
 ---
 
@@ -156,6 +156,7 @@ SPEC.md                  contract: claims, data contract, DS&A decision + measur
 AI_LOG.md                dated build log
 README.md                this file
 app.py                   Streamlit app (3 modes)
+.streamlit/config.toml   app theme (colours, Overpass typeface)
 requirements.txt
 pytest.ini
 data/
@@ -183,8 +184,9 @@ src/
   corridor_analysis.py        gaps, deserts, single points of failure
   tradeoff.py                 departure-charge sweep and nearby-charger comparison
   charts.py                   Plotly figure builders
+  ui.py                       visual identity: stylesheet and HTML builders (highway-sign theme)
   benchmarks.py               measured evidence (CLI)
-tests/                        261 tests; see below
+tests/                        266 tests; see below
 ```
 
 ## What the tests cover
@@ -199,7 +201,7 @@ tests/                        261 tests; see below
 | `test_router_properties.py` | 21 | Monotonicity properties, connector handling, pruning |
 | `test_corridor_and_distance.py` | 17 | Geometry, road model, OSRM fallback (no network), deserts and single points of failure |
 | `test_greedy_vs_optimal.py` | 11 | Greedy is strictly slower or stranded, on synthetic and real corridors |
-| `test_app_and_charts.py` | 8 | All three app modes render headlessly; every chart builds; trade-off sweep is consistent |
+| `test_app_and_charts.py` | 13 | All three app views render headlessly; every chart builds; verdict wording, HTML escaping and theme colours are checked |
 | `test_benchmarks.py` | 6 | Benchmark harness and the committed evidence file |
 | `test_docs_consistency.py` | 8 | SPEC.md and README.md agree with the code and the JSON evidence |
 
@@ -211,4 +213,5 @@ planning model, not navigation.
 
 On macOS's stock Python 3.9 the optional OSRM feature works through the system `curl` because that
 Python's LibreSSL is too old for the OSRM server's TLS; if both fail the app falls back to straight
-segments. Map background tiles need internet; routes and stops still draw without it.
+segments. Map background tiles need internet; routes and stops still draw without it. The app's typeface
+(Overpass) loads from Google Fonts and falls back to the system sans-serif when offline.
