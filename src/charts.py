@@ -55,7 +55,7 @@ LIGHT = Palette(
     dark=False, optimal="#2a78d6", greedy="#eb6834", third="#1baf7a",
     tiers=("#86b6ef", "#5598e7", "#2a78d6", "#1c5cab", "#0d366b"),
     good="#0ca30c", warning="#fab219", critical="#d03b3b",
-    surface="#ffffff", grid="#e6e5e1", text="#0b0b0b", muted="#6f6e69", map_style="carto-positron",
+    surface="#F6F7F4", grid="#D8DDD7", text="#1B2420", muted="#5E6964", map_style="carto-positron",
 )
 DARK = Palette(
     dark=True, optimal="#3987e5", greedy="#d95926", third="#199e70",
@@ -81,7 +81,7 @@ def _style(fig: go.Figure, pal: Palette, height: int = 380, legend: bool = True)
         margin=dict(l=10, r=10, t=56 if legend else 20, b=10),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(size=13),
+        font=dict(size=13, family="Overpass, sans-serif"),
         showlegend=legend,
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
         hoverlabel=dict(font_size=13),
@@ -109,7 +109,7 @@ def _map_layout(fig: go.Figure, pal: Palette, lats: Sequence[float], lons: Seque
         height=height,
         margin=dict(l=0, r=0, t=0, b=0),
         paper_bgcolor="rgba(0,0,0,0)",
-        font=dict(color=pal.text, size=13),
+        font=dict(color=pal.text, size=13, family="Overpass, sans-serif"),
         legend=dict(
             orientation="v", yanchor="top", y=0.99, xanchor="left", x=0.01,
             bgcolor="rgba(20,20,20,0.82)" if pal.dark else "rgba(255,255,255,0.9)", font=dict(color=pal.text, size=11),
@@ -120,6 +120,67 @@ def _map_layout(fig: go.Figure, pal: Palette, lats: Sequence[float], lons: Seque
 
 
 # --------------------------------------------------------------------- Mode 1
+def strip_map(optimal: TripItinerary, greedy: TripItinerary, pal: Palette, height: int = 250) -> go.Figure:
+    """Both plans as straight-line strip maps: where each one stops, and at what charger speed.
+
+    One horizontal track per plan, distance from the origin on the x-axis.
+    Stops sit at their mile marker, coloured by charger speed tier and
+    labelled with the charger's kW (labels are dropped when there are too
+    many stops to read).
+    """
+    rows = [("Greedy heuristic", greedy, pal.greedy), ("State-Space Dijkstra", optimal, pal.optimal)]
+    fig = go.Figure()
+    stop_rows: List[Tuple[str, float, Any]] = []
+    for name, it, color in rows:
+        if not it.legs:
+            continue
+        miles = 0.0
+        for leg in it.legs:
+            miles += leg.distance_miles
+            if leg.station is not None:
+                stop_rows.append((name, miles, leg))
+        fig.add_trace(go.Scatter(x=[0, miles], y=[name, name], mode="lines", line=dict(color=color, width=5),
+                                 hoverinfo="skip", showlegend=False))
+        fig.add_trace(go.Scatter(x=[0], y=[name], mode="markers", marker=dict(size=11, color=pal.text),
+                                 hovertext=[it.origin.name], hoverinfo="text", showlegend=False))
+        if it.feasible:
+            fig.add_trace(go.Scatter(x=[miles], y=[name], mode="markers",
+                                     marker=dict(size=12, color=pal.text, symbol="square"),
+                                     hovertext=[f"{it.destination.name}: arrive with {it.legs[-1].arrive_soc_pct:.0f}%"],
+                                     hoverinfo="text", showlegend=False))
+    label_stops = len(stop_rows) <= 14
+    for tier in POWER_TIERS:
+        tier_rows = [r for r in stop_rows if power_tier(r[2].charger_power_kw) == tier]
+        if not tier_rows:
+            continue
+        fig.add_trace(go.Scatter(
+            x=[m for _, m, _ in tier_rows], y=[n for n, _, _ in tier_rows],
+            mode="markers+text" if label_stops else "markers",
+            marker=dict(size=17, color=pal.tier_color(tier), line=dict(color=pal.surface, width=2.5)),
+            text=[f"{leg.charger_power_kw:.0f} kW" for _, _, leg in tier_rows], textposition="top center",
+            name=f"Charger {tier}",
+            customdata=[[leg.station.label, leg.station.network, leg.charger_power_kw, leg.arrive_soc_pct,
+                         leg.charge_to_soc_pct, leg.charge_minutes] for _, _, leg in tier_rows],
+            hovertemplate=("<b>%{customdata[0]}</b><br>%{customdata[1]}, %{customdata[2]:.0f} kW<br>"
+                           "mile %{x:.0f}: charge %{customdata[3]:.0f}% → %{customdata[4]:.0f}% in "
+                           "%{customdata[5]:.0f} min<extra></extra>"),
+        ))
+    for name, it, _ in rows:
+        if it.legs and not it.feasible:
+            fig.add_trace(go.Scatter(
+                x=[it.total_distance_miles], y=[name], mode="markers+text",
+                marker=dict(size=17, color=pal.critical, symbol="x", line=dict(color=pal.surface, width=1.5)),
+                text=["stranded"], textposition="middle right", name="Stranded",
+                hovertext=[it.failure_reason], hoverinfo="text",
+            ))
+    longest = max((it.total_distance_miles for _, it, _ in rows if it.legs), default=1.0)
+    fig.update_xaxes(title_text="Road miles from the origin", range=[-0.03 * longest, 1.07 * longest],
+                     showgrid=False, zeroline=False)
+    fig.update_yaxes(categoryorder="array", categoryarray=[name for name, _, _ in rows], showgrid=False,
+                     range=[-0.6, 1.75])
+    return _style(fig, pal, height)
+
+
 def trip_map(
     optimal: TripItinerary,
     greedy: TripItinerary,
@@ -337,7 +398,8 @@ def power_histogram(report: CorridorReport, pal: Palette, height: int = 340) -> 
         customdata=[100.0 * counts[t] / total for t in POWER_TIERS],
         hovertemplate="%{x}: %{y} stations (%{customdata:.0f}%)<extra></extra>", cliponaxis=False,
     ))
-    fig.update_xaxes(title_text="Usable charger power for this vehicle")
+    fig.update_xaxes(title_text="Charger power available to this car (kW)", tickangle=0, tickmode="array",
+                     tickvals=list(POWER_TIERS), ticktext=[t.replace(" kW", "").replace("-", "–") for t in POWER_TIERS])
     fig.update_yaxes(title_text="Stations in corridor", rangemode="tozero")
     return _style(fig, pal, height, legend=False)
 
@@ -379,7 +441,8 @@ def departure_sweep_chart(points: Sequence[SweepPoint], chosen_soc: float, pal: 
         fig.add_trace(go.Scatter(
             x=[picked.depart_soc_pct], y=[picked.total_minutes], mode="markers+text",
             marker=dict(size=15, color=pal.greedy, line=dict(color=pal.surface, width=2)),
-            text=[f"optimizer: leave at {picked.depart_soc_pct:.0f}%"], textposition="top center", name="Optimizer's choice", hoverinfo="skip",
+            text=[f"optimizer leaves at {picked.depart_soc_pct:.0f}%"], textposition="bottom right",
+            name="Optimizer's choice", hoverinfo="skip",
         ))
     infeasible = [p.depart_soc_pct for p in points if p.total_minutes is None]
     if infeasible:

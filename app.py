@@ -5,20 +5,23 @@ Run with:  streamlit run app.py
 Three exploration modes, all on the committed real AFDC dataset (no network
 needed unless the optional live OSRM road geometry is switched on):
 
-1. Trip Optimizer      - State-Space Dijkstra vs greedy for one trip.
-2. Charger Deserts     - corridor coverage, gaps and single points of failure.
-3. Trade-Off & DS&A Lab - why a stop was chosen, plus live benchmarks.
+1. Trip optimizer   - State-Space Dijkstra vs greedy for one trip.
+2. Charger deserts  - corridor coverage, gaps and single points of failure.
+3. Trade-off lab    - why a stop was chosen, plus live benchmarks.
+
+Visual identity (colours, type, stylesheet) lives in ``src/ui.py`` and
+``.streamlit/config.toml``; figures are built in ``src/charts.py``.
 """
 
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 import streamlit as st
 
-from src import charts
+from src import charts, ui
 from src.benchmarks import RESULTS_PATH, benchmark_spatial_index
 from src.cities import CITIES, SHOWCASE_CORRIDORS, city_names
 from src.corridor_analysis import CorridorAnalyzer, CorridorReport
@@ -34,7 +37,6 @@ from src.models import (
     Location,
     TripItinerary,
     format_minutes,
-    format_minutes_compact,
 )
 from src.routing_distance import (
     DEFAULT_CIRCUITY,
@@ -47,45 +49,32 @@ from src.spatial_index import SpatialStationIndex
 from src.tradeoff import departure_soc_sweep, nearby_alternatives
 from src.trip_planner import TripComparison, TripPlanner
 
-st.set_page_config(page_title="EV Trip & Fast-Charger Optimizer", page_icon="⚡", layout="wide")
+st.set_page_config(page_title="EV Trip Optimizer", page_icon="⚡", layout="wide")
+st.markdown(ui.APP_CSS, unsafe_allow_html=True)
 
-# Streamlit's bundled Plotly does not ship MapLibre's stylesheet, which leaves
-# the map attribution unpositioned below the map. These few rules restore it.
-st.markdown(
-    """
-    <style>
-    .maplibregl-ctrl-bottom-right{position:absolute;right:0;bottom:0;z-index:2;pointer-events:none}
-    .maplibregl-ctrl-bottom-left,.maplibregl-ctrl-top-left,.maplibregl-ctrl-top-right{position:absolute;pointer-events:none}
-    .maplibregl-ctrl-attrib{font-size:10px;line-height:1.5;padding:1px 6px;background:rgba(255,255,255,.7);
-        color:#333;border-radius:4px 0 0 0;pointer-events:auto}
-    .maplibregl-ctrl-attrib a{color:#333;text-decoration:none}
-    .maplibregl-ctrl-attrib-button{display:none}
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-CUSTOM = "Custom latitude / longitude…"
+PALETTE = charts.LIGHT  # the app ships one fixed light theme (.streamlit/config.toml)
+CUSTOM = "Custom latitude and longitude"
 CONNECTOR_CHOICES: Dict[str, Optional[Tuple[str, ...]]] = {
     "Vehicle default": None,
     "CCS only": (CCS,),
     "NACS (Tesla) only": (NACS,),
-    "CCS + NACS (with adapter)": (CCS, NACS),
+    "CCS and NACS (with adapter)": (CCS, NACS),
     "CHAdeMO only": (CHADEMO,),
 }
 MIN_POWER_CHOICES: Dict[str, float] = {
-    "All DC fast": 0.0, "≥ 50 kW": 50.0, "≥ 150 kW": 150.0, "≥ 250 kW": 250.0, "≥ 350 kW": 350.0,
+    "All DC fast chargers": 0.0, "50 kW or more": 50.0, "150 kW or more": 150.0, "250 kW or more": 250.0,
+    "350 kW or more": 350.0,
 }
 VEHICLES: Dict[str, EVVehicle] = {v.name: v for v in PRESET_VEHICLES}
 
 
 # ------------------------------------------------------------------ resources
-@st.cache_resource(show_spinner="Loading 15,995 real charging stations…")
+@st.cache_resource(show_spinner="Loading 15,995 real charging stations")
 def get_stations() -> List[ChargingStation]:
     return load_stations()
 
 
-@st.cache_resource(show_spinner="Building the KD-tree…")
+@st.cache_resource(show_spinner="Building the KD-tree")
 def get_index() -> SpatialStationIndex:
     return SpatialStationIndex(get_stations())
 
@@ -118,11 +107,28 @@ def run_corridor_report(
                             charge_to, reserve)
 
 
-def palette() -> charts.Palette:
-    try:
-        return charts.palette_for(st.context.theme.type == "dark")
-    except Exception:  # noqa: BLE001 - older Streamlit or no theme info
-        return charts.LIGHT
+@st.cache_resource(max_entries=64, show_spinner=False)
+def run_sweep(_result: TripComparison, trip_key: str, stop_index: int, vehicle_name: str, circuity: float,
+              speed: float) -> List[Any]:
+    """Departure-charge sweep for one stop. ``_result`` is not hashed, so ``trip_key`` identifies the trip."""
+    return departure_soc_sweep(_result.optimal, stop_index, VEHICLES[vehicle_name],
+                               HighwayDistanceModel(circuity, speed), _result.candidate_set.candidates)
+
+
+@st.cache_data(show_spinner=False)
+def load_benchmark_results() -> Optional[Dict[str, Any]]:
+    if not RESULTS_PATH.exists():
+        return None
+    return json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
+
+
+# ------------------------------------------------------------- small helpers
+def html(markup: str) -> None:
+    st.markdown(markup, unsafe_allow_html=True)
+
+
+def section(title: str, note: Optional[str] = None) -> None:
+    html(ui.section_html(title, note))
 
 
 def show(fig: Any, key: str) -> None:
@@ -130,7 +136,10 @@ def show(fig: Any, key: str) -> None:
     st.plotly_chart(fig, use_container_width=True, key=key, config={"displayModeBar": False, "scrollZoom": False})
 
 
-# -------------------------------------------------------------------- widgets
+def table(rows: List[Dict[str, Any]]) -> None:
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
 def endpoint_picker(label: str, default_city: str, key: str) -> Location:
     names = city_names() + [CUSTOM]
     choice = st.selectbox(label, names, index=names.index(default_city), key=f"{key}_city")
@@ -143,52 +152,26 @@ def endpoint_picker(label: str, default_city: str, key: str) -> Location:
 
 
 def corridor_picker(key: str, default: int = 0) -> Tuple[Location, Location]:
-    presets = ["Pick my own cities"] + [f"{o} → {d}" for o, d in SHOWCASE_CORRIDORS]
-    preset = st.selectbox("Corridor", presets, index=default + 1, key=f"{key}_preset")
+    presets = ["Choose my own cities"] + [f"{o} → {d}" for o, d in SHOWCASE_CORRIDORS]
+    preset = st.selectbox("Route", presets, index=default + 1, key=f"{key}_preset")
     if preset != presets[0]:
         o, d = SHOWCASE_CORRIDORS[presets.index(preset) - 1]
         return CITIES[o], CITIES[d]
-    return endpoint_picker("Origin", "Ann Arbor, MI", f"{key}_o"), endpoint_picker("Destination", "New York, NY", f"{key}_d")
+    return endpoint_picker("From", "Ann Arbor, MI", f"{key}_o"), endpoint_picker("To", "New York, NY", f"{key}_d")
 
 
 def model_settings() -> Tuple[float, float]:
-    with st.sidebar.expander("Road model (advanced)"):
+    with st.sidebar.expander("Road model"):
         st.caption(
-            "Road miles = great-circle miles × circuity. Calibrated on 24 real OSRM routes "
-            "(measured mean circuity 1.156; see data/circuity_validation.json)."
+            "Road miles are straight-line miles times a circuity factor. On 24 real OSRM routes the measured "
+            "average is 1.156."
         )
         circuity = st.slider("Circuity factor", 1.00, 1.50, DEFAULT_CIRCUITY, 0.01)
         speed = st.slider("Highway speed (mph)", 50.0, 80.0, DEFAULT_SPEED_MPH, 1.0)
     return circuity, speed
 
 
-def kpi_card(title: str, itinerary: TripItinerary, runtime_ms: float, accent: str) -> None:
-    with st.container(border=True):
-        st.markdown(f"<span style='color:{accent};font-size:1.4rem'>●</span> **{title}**", unsafe_allow_html=True)
-        if not itinerary.feasible and not itinerary.legs:
-            st.error("No feasible route", icon="⛔")
-            st.caption(itinerary.failure_reason)
-            return
-        c = st.columns([1.25, 1.1, 1.1, 0.7])
-        if itinerary.feasible:
-            c[0].metric("Total time", format_minutes_compact(itinerary.total_minutes))
-            c[1].metric("Driving", format_minutes_compact(itinerary.drive_minutes))
-            c[2].metric("Charging + plug-in", format_minutes_compact(itinerary.charge_minutes + itinerary.overhead_minutes))
-            c[3].metric("Stops", itinerary.num_stops)
-            st.success(
-                f"Feasible · lowest battery {itinerary.min_arrival_soc_pct:.0f}% · "
-                f"{itinerary.total_distance_miles:.0f} road miles", icon="✅",
-            )
-        else:
-            c[0].metric("Total time", "—")
-            c[1].metric("Driven", f"{itinerary.total_distance_miles:.0f} mi")
-            c[2].metric("Time spent", format_minutes_compact(itinerary.total_minutes))
-            c[3].metric("Stops", itinerary.num_stops)
-            st.error("Stranded — " + (itinerary.failure_reason or ""), icon="⛔")
-        st.caption(f"Computed in {runtime_ms:.1f} ms · {itinerary.nodes_expanded:,} search states / candidates examined")
-
-
-def itinerary_table(itinerary: TripItinerary) -> pd.DataFrame:
+def itinerary_rows(itinerary: TripItinerary) -> List[Dict[str, Any]]:
     rows = []
     for n, leg in enumerate(itinerary.legs, start=1):
         at_station = leg.station is not None
@@ -207,81 +190,62 @@ def itinerary_table(itinerary: TripItinerary) -> pd.DataFrame:
             "Charge (min)": round(leg.charge_minutes, 1) if at_station else None,
             "Plug-in (min)": leg.overhead_minutes if at_station else None,
         })
-    return pd.DataFrame(rows)
+    return rows
 
 
 # ====================================================================== Mode 1
 def mode_trip_optimizer(circuity: float, speed: float) -> None:
-    st.title("⚡ City-to-City EV Trip Optimizer")
-    st.caption(
-        "Minimises total trip time — driving + non-linear charging + plug-in overhead — with Dijkstra over "
-        "(station, state-of-charge) states, and compares it with the classic “drive as far as you can, "
-        "charge to 80%” heuristic on the same real chargers."
-    )
     with st.sidebar:
-        st.subheader("Trip")
         origin, destination = corridor_picker("m1")
         vehicle_name = st.selectbox("Vehicle", list(VEHICLES), key="m1_vehicle")
         vehicle = VEHICLES[vehicle_name]
         start_soc = st.slider("Starting charge (%)", 20, 100, 90, 1, key="m1_start")
-        reserve = st.slider("Minimum arrival reserve (%)", 0, 25, 10, 1, key="m1_reserve")
-        connector_choice = st.selectbox("Connector filter", list(CONNECTOR_CHOICES), key="m1_conn")
+        reserve = st.slider("Never drop below (%)", 0, 25, 10, 1, key="m1_reserve")
+        connector_choice = st.selectbox("Connectors", list(CONNECTOR_CHOICES), key="m1_conn")
         connectors = CONNECTOR_CHOICES[connector_choice]
         accepted = connectors or vehicle.connectors
-        st.caption("Accepting: " + ", ".join(CONNECTOR_LABELS[c] for c in accepted))
+        st.caption("Accepting " + ", ".join(CONNECTOR_LABELS[c] for c in accepted))
         all_networks = sorted({s.network for s in get_stations()})
-        networks = tuple(st.multiselect("Networks (empty = all)", all_networks, key="m1_net"))
+        networks = tuple(st.multiselect("Networks", all_networks, key="m1_net", placeholder="All networks"))
         with st.expander("More options"):
             buffer_miles = st.slider("Corridor half-width (miles)", 10, 100, 30, 5, key="m1_buffer")
-            min_power = MIN_POWER_CHOICES[st.selectbox("Minimum charger power", list(MIN_POWER_CHOICES), key="m1_minkw")]
+            min_power = MIN_POWER_CHOICES[st.selectbox("Charger power", list(MIN_POWER_CHOICES), key="m1_minkw")]
             trim = st.checkbox("Give greedy a smarter final charge", False, key="m1_trim",
                                help="At its last stop greedy charges only what the final leg needs.")
             show_candidates = st.checkbox("Show candidate chargers on the map", True, key="m1_cands")
-            use_osrm = st.checkbox("Draw real roads with live OSRM (needs internet)", False, key="m1_osrm")
+            use_osrm = st.checkbox("Draw real roads with OSRM (needs internet)", False, key="m1_osrm")
 
+    st.title(f"{origin.name} to {destination.name}")
+    html(ui.lede_html(f"{vehicle.name}, leaving at {start_soc}% and never dropping below {reserve}%."))
     if start_soc <= reserve:
-        st.warning("Starting charge must be above the arrival reserve.")
+        st.warning("Set the starting charge above the reserve to plan a trip.")
         return
     if origin == destination:
-        st.info("Pick two different places.")
+        st.info("Choose two different places to plan a trip.")
         return
+
     result = run_comparison(origin, destination, vehicle_name, float(start_soc), float(reserve), connectors,
                             float(buffer_miles), min_power, networks, trim, circuity, speed)
     optimal, greedy = result.optimal, result.greedy
-    pal = palette()
     cs = result.candidate_set
 
-    st.subheader(f"{origin.name} → {destination.name} · {vehicle.name}")
-    saved = result.time_saved_minutes
-    headline = st.columns([1.1, 1, 1, 1])
-    if saved is not None:
-        headline[0].metric("Time saved by the optimizer", format_minutes(saved),
-                           f"{100 * saved / greedy.total_minutes:.1f}% faster than greedy" if greedy.total_minutes else None)
-        headline[1].metric("Charging time saved",
-                           format_minutes(max(0.0, (greedy.charge_minutes + greedy.overhead_minutes)
-                                              - (optimal.charge_minutes + optimal.overhead_minutes))))
-    elif optimal.feasible and not greedy.feasible:
-        headline[0].metric("Correctness win", "Greedy stranded", "optimizer arrives", delta_color="normal")
-        headline[1].metric("Optimizer total time", format_minutes(optimal.total_minutes))
-    else:
-        headline[0].metric("Result", "No feasible route")
-    headline[2].metric("Chargers in corridor", f"{len(cs.corridor):,}", f"of {cs.corridor_total:,} before filters",
-                       delta_color="off")
-    headline[3].metric("Candidates after pruning", f"{len(cs.candidates):,}",
-                       f"{cs.cell_miles:.0f}-mile cells, {cs.buffer_miles:.0f}-mile buffer", delta_color="off")
+    html(ui.verdict_html(optimal, greedy))
+    if optimal.legs or greedy.legs:
+        show(charts.strip_map(optimal, greedy, PALETTE), "m1_strip")
+    html(ui.comparison_table_html([
+        ("State-Space Dijkstra", PALETTE.optimal, optimal, result.optimal_runtime_ms),
+        (greedy.algorithm, PALETTE.greedy, greedy, result.greedy_runtime_ms),
+    ]))
+    note = (
+        f"{len(cs.corridor):,} compatible chargers lie within {cs.buffer_miles:.0f} miles of the direct line. "
+        f"The optimizer searched the fastest one in each {cs.cell_miles:.0f}-mile cell ({len(cs.candidates):,} "
+        f"chargers, {optimal.nodes_expanded:,} battery states) in {result.optimal_runtime_ms:.0f} ms; greedy took "
+        f"{result.greedy_runtime_ms:.1f} ms."
+    )
     if len(result.buffers_tried) > 1:
-        st.info(
-            f"No route fits inside a {result.buffers_tried[0]:.0f}-mile corridor around the straight line, so the "
-            f"corridor was widened to {cs.buffer_miles:.0f} miles (real highways bend away from the geodesic).",
-            icon="↔️",
-        )
-
-    left, right = st.columns(2)
-    with left:
-        kpi_card("State-Space Dijkstra (optimal)", optimal, result.optimal_runtime_ms, pal.optimal)
-    with right:
-        kpi_card(greedy.algorithm, greedy, result.greedy_runtime_ms, pal.greedy)
-
+        note += (f" No route fits within {result.buffers_tried[0]:.0f} miles of the direct line, so the corridor "
+                 f"was widened to {cs.buffer_miles:.0f} miles; real highways bend away from it.")
+    html(ui.note_html(note))
     if not optimal.legs and not greedy.legs:
         return
 
@@ -292,331 +256,330 @@ def mode_trip_optimizer(circuity: float, speed: float) -> None:
         if not it.legs:
             continue
         points = [(it.origin.lat, it.origin.lon)] + [(leg.to_lat, leg.to_lon) for leg in it.legs]
-        path, source, osrm = route_geometry(points, get_osrm() if use_osrm else None)
+        path, _source, osrm = route_geometry(points, get_osrm() if use_osrm else None)
         paths[key] = path
         if use_osrm:
             if osrm is not None:
                 diff = 100 * (it.total_distance_miles - osrm.distance_miles) / osrm.distance_miles
-                osrm_notes.append(f"{it.algorithm}: OSRM road distance {osrm.distance_miles:.0f} mi vs model "
-                                  f"{it.total_distance_miles:.0f} mi ({diff:+.1f}%)")
+                osrm_notes.append(f"{it.algorithm}: OSRM measures {osrm.distance_miles:.0f} road miles; the model "
+                                  f"says {it.total_distance_miles:.0f} ({diff:+.1f}%).")
             else:
-                osrm_notes.append(f"{it.algorithm}: OSRM unavailable — showing great-circle segments")
+                osrm_notes.append(f"{it.algorithm}: OSRM did not answer, so straight segments are drawn.")
 
-    map_col, side_col = st.columns([1.55, 1])
+    map_col, side_col = st.columns([1.6, 1])
     with map_col:
-        st.markdown("**Route map** — stops coloured by charger speed (light = slow, dark = fast)"
-                    if not pal.dark else "**Route map** — stops coloured by charger speed (dim = slow, bright = fast)")
-        show(charts.trip_map(optimal, greedy, pal, paths["optimal"], paths["greedy"],
+        section("Route map", "Stops are shaded by charger speed: pale is slow, dark is fast.")
+        show(charts.trip_map(optimal, greedy, PALETTE, paths["optimal"], paths["greedy"],
                              cs.candidates if show_candidates else ()), "m1_map")
-        for note in osrm_notes:
-            st.caption(note)
+        for line in osrm_notes:
+            html(ui.note_html(line))
     with side_col:
-        st.markdown("**Where the time goes**")
-        show(charts.time_breakdown_chart(optimal, greedy, pal), "m1_breakdown")
+        section("Where the time goes")
+        show(charts.time_breakdown_chart(optimal, greedy, PALETTE), "m1_breakdown")
         if optimal.feasible and optimal.stops:
             avg_opt = sum(l.charger_power_kw for l in optimal.stops) / len(optimal.stops)
-            line = (f"Optimizer: {optimal.num_stops} stops, average charger {avg_opt:.0f} kW, "
-                    f"highest charge target {max(l.charge_to_soc_pct for l in optimal.stops):.0f}%.")
+            line = (f"The optimizer's chargers average {avg_opt:.0f} kW and its highest charge target is "
+                    f"{max(l.charge_to_soc_pct for l in optimal.stops):.0f}%.")
             if greedy.stops:
                 avg_gr = sum(l.charger_power_kw for l in greedy.stops) / len(greedy.stops)
-                line += (f" Greedy: {greedy.num_stops} stops, average charger {avg_gr:.0f} kW, "
-                         f"highest charge target {max(l.charge_to_soc_pct for l in greedy.stops):.0f}%.")
-            st.caption(line)
+                line += (f" Greedy's average {avg_gr:.0f} kW and it charges as high as "
+                         f"{max(l.charge_to_soc_pct for l in greedy.stops):.0f}%.")
+            html(ui.note_html(line))
 
-    st.markdown("**Battery state of charge along the trip**")
-    show(charts.soc_profile_chart(optimal, greedy, vehicle, pal), "m1_soc")
-    st.caption(
-        "Each vertical jump is a charging stop. The optimizer keeps its charges inside the band where the car "
-        "accepts peak power and leaves as soon as the next leg is covered; greedy fills to 80% (or 100%) regardless."
-    )
+    section("Battery along the trip",
+            "Each vertical jump is a charging stop. The shaded band is where this car accepts its peak power.")
+    show(charts.soc_profile_chart(optimal, greedy, vehicle, PALETTE), "m1_soc")
 
-    st.markdown("**Stop-by-stop itinerary**")
+    section("Stop by stop")
     tabs = st.tabs(["State-Space Dijkstra", greedy.algorithm])
     for tab, it in zip(tabs, (optimal, greedy)):
         with tab:
             if it.legs:
-                st.dataframe(itinerary_table(it), hide_index=True, use_container_width=True)
+                table(itinerary_rows(it))
             if not it.feasible:
                 st.caption(it.failure_reason)
 
 
 # ====================================================================== Mode 2
 def mode_charger_deserts(circuity: float, speed: float) -> None:
-    st.title("🏜️ Charger Deserts & Corridor Resilience")
-    st.caption(
-        "Uses the spatial KD-tree to pull every charger near a highway corridor, then measures density, the "
-        "largest gap, gaps a vehicle cannot safely cross, and stations whose loss would cut the corridor."
-    )
     with st.sidebar:
-        st.subheader("Corridor")
         origin, destination = corridor_picker("m2", default=4)
-        vehicle_name = st.selectbox("Vehicle (sets range)", list(VEHICLES), index=3, key="m2_vehicle")
+        vehicle_name = st.selectbox("Vehicle", list(VEHICLES), index=3, key="m2_vehicle")
         vehicle = VEHICLES[vehicle_name]
-        min_power = MIN_POWER_CHOICES[st.selectbox("Minimum charger power", list(MIN_POWER_CHOICES), key="m2_minkw")]
+        min_power = MIN_POWER_CHOICES[st.selectbox("Charger power", list(MIN_POWER_CHOICES), key="m2_minkw")]
         buffer_miles = st.slider("Corridor half-width (miles)", 5, 100, 30, 5, key="m2_buffer")
-        connectors = CONNECTOR_CHOICES[st.selectbox("Connector filter", list(CONNECTOR_CHOICES), key="m2_conn")]
+        connectors = CONNECTOR_CHOICES[st.selectbox("Connectors", list(CONNECTOR_CHOICES), key="m2_conn")]
         charge_to, reserve = 90, 10
-        with st.expander("Safe hop definition"):
+        with st.expander("What counts as a safe hop"):
             charge_to = st.slider("Leave each charger at (%)", 50, 100, 90, 5, key="m2_to")
             reserve = st.slider("Arrive with at least (%)", 0, 30, 10, 5, key="m2_res")
+
+    st.title(f"Charger coverage, {origin.name} to {destination.name}")
+    html(ui.lede_html(
+        f"{vehicle.name}. Every charger within {buffer_miles} miles of the direct line, found with the KD-tree, "
+        "then checked for gaps this car cannot cross and for stations the route cannot afford to lose."
+    ))
     if origin == destination:
-        st.info("Pick two different places.")
+        st.info("Choose two different places to analyse a corridor.")
         return
     if charge_to <= reserve:
-        st.warning("The departure charge must be above the arrival reserve.")
+        st.warning("Set the departure charge above the arrival reserve.")
         return
     report = run_corridor_report(origin, destination, vehicle_name, float(buffer_miles), min_power, connectors,
                                  float(charge_to), float(reserve), circuity, speed)
-    pal = palette()
-    st.subheader(f"{origin.name} → {destination.name} · {vehicle.name}")
-    largest = report.largest_gap
-    k = st.columns(6)
-    k[0].metric("Chargers in corridor", f"{len(report.stations):,}")
-    k[1].metric("Per 100 route miles", f"{report.stations_per_100_miles:.1f}")
-    k[2].metric("Largest gap", f"{largest.length_miles:.0f} mi" if largest else "—")
-    k[3].metric("Safe hop range", f"{report.hop_range_miles:.0f} mi", f"{charge_to}% → {reserve}%", delta_color="off")
-    k[4].metric("Charger deserts", len(report.deserts))
-    k[5].metric("Single points of failure", len(report.single_points_of_failure) if report.traversable else "—")
 
     if not report.traversable:
-        st.error(
-            f"Not traversable: with hops of at most {report.hop_range_miles:.0f} road miles there is no chain of "
-            f"chargers from {origin.name} to {destination.name} inside this corridor at this power threshold. "
-            "The corridor follows the straight line between the cities, so first widen it: the highway may "
-            "simply bend away from that line.",
-            icon="⛔",
+        headline = "This corridor cannot be crossed at this charger power."
+        detail = (
+            f"Hopping at most {report.hop_range_miles:.0f} road miles at a time ({charge_to}% down to {reserve}%), "
+            f"no chain of chargers connects {origin.name} to {destination.name}. The corridor follows the direct "
+            "line, so widen it first: the highway may simply bend away."
         )
+        html(f'<div class="ev-verdict ev-bad"><h2>{headline}</h2><p>{detail}</p></div>')
     elif report.single_points_of_failure:
-        st.warning(
-            f"Traversable in {report.min_hops} hops, but fragile: losing any one of "
-            f"{len(report.single_points_of_failure)} station(s) breaks the chain.", icon="⚠️",
-        )
+        n = len(report.single_points_of_failure)
+        headline = f"Crossable in {report.min_hops} hops, but {n} station{'s' if n != 1 else ''} cannot fail."
+        detail = "Losing any one of them leaves no chain of chargers within range. They are marked on the map."
+        html(f'<div class="ev-verdict"><h2>{headline}</h2><p>{detail}</p></div>')
     else:
-        st.success(f"Traversable in as few as {report.min_hops} hops, with no single point of failure.", icon="✅")
+        headline = f"Crossable in {report.min_hops} hops, with a backup for every station."
+        detail = "No single charger outage would cut the route for this car."
+        html(f'<div class="ev-verdict"><h2>{headline}</h2><p>{detail}</p></div>')
+
+    largest = report.largest_gap
+    k = st.columns(5)
+    k[0].metric("Chargers in corridor", f"{len(report.stations):,}")
+    k[1].metric("Per 100 route miles", f"{report.stations_per_100_miles:.1f}")
+    k[2].metric("Largest gap", f"{largest.length_miles:.0f} mi" if largest else "none")
+    k[3].metric("Safe hop for this car", f"{report.hop_range_miles:.0f} mi")
+    k[4].metric("Charger deserts", len(report.deserts))
 
     map_col, hist_col = st.columns([1.6, 1])
     with map_col:
-        st.markdown("**Corridor map**")
-        show(charts.corridor_map(report, pal), "m2_map")
+        section("Corridor map", "Red stretches are deserts; yellow markers are stations the route cannot lose.")
+        show(charts.corridor_map(report, PALETTE), "m2_map")
     with hist_col:
-        st.markdown("**Charger-speed distribution**")
-        show(charts.power_histogram(report, pal), "m2_hist")
+        section("Charger speeds")
+        show(charts.power_histogram(report, PALETTE), "m2_hist")
         if report.stations:
             fast = sum(1 for c in report.stations if c.usable_power_kw >= 150)
-            st.caption(f"{100 * fast / len(report.stations):.0f}% of corridor chargers deliver 150 kW or more to this vehicle's connector.")
+            html(ui.note_html(
+                f"{100 * fast / len(report.stations):.0f}% of these chargers deliver 150 kW or more to this car's "
+                "connector."
+            ))
 
-    st.markdown(f"**Charger density along the route** (per {report.bin_miles:.0f} road miles)")
-    show(charts.density_chart(report, pal), "m2_density")
-    st.markdown("**Gap to the next charger**")
-    show(charts.gap_chart(report, pal), "m2_gaps")
-    st.caption(
-        "Mile markers project each charger onto the straight-line route (× circuity). Deserts use those "
-        "1-D gaps; traversability and single points of failure use true pairwise distances between chargers."
-    )
+    section("Chargers along the route", f"Counted per {report.bin_miles:.0f} road miles, stacked by speed.")
+    show(charts.density_chart(report, PALETTE), "m2_density")
+    section("Distance to the next charger",
+            "Mile markers place each charger on the direct line. Deserts use these gaps; crossability and "
+            "stations that cannot fail use true charger-to-charger distances.")
+    show(charts.gap_chart(report, PALETTE), "m2_gaps")
 
     c1, c2 = st.columns(2)
     with c1:
-        st.markdown("**Longest gaps**")
+        section("Longest gaps")
         top = sorted(report.gaps, key=lambda g: -g.length_miles)[:8]
-        st.dataframe(pd.DataFrame([{
-            "From": g.from_label, "To": g.to_label, "Start mile": round(g.start_mile), "Gap (mi)": round(g.length_miles, 1),
-            "Desert": "yes" if g.is_desert else "",
-        } for g in top]), hide_index=True, use_container_width=True)
+        table([{
+            "From": g.from_label, "To": g.to_label, "Start mile": round(g.start_mile),
+            "Gap (mi)": round(g.length_miles, 1), "Desert": "yes" if g.is_desert else "",
+        } for g in top])
     with c2:
-        st.markdown("**Single points of failure**")
+        section("Stations that cannot fail")
         if report.single_points_of_failure:
-            st.dataframe(pd.DataFrame([{
+            table([{
                 "Station": s.name, "City": f"{s.city}, {s.state}", "Network": s.network,
                 "kW": round(s.usable_power_kw(connectors or vehicle.connectors)), "DC ports": s.dc_fast_ports,
-            } for s in report.single_points_of_failure]), hide_index=True, use_container_width=True)
+            } for s in report.single_points_of_failure])
         elif report.traversable:
-            st.caption("None: every station on the shortest chain has a backup within range.")
+            st.caption("None. Every station on the shortest chain has a backup within range.")
         else:
             st.caption("Not applicable: the corridor is already cut.")
 
 
 # ====================================================================== Mode 3
-@st.cache_data(show_spinner=False)
-def load_benchmark_results() -> Optional[Dict[str, Any]]:
-    if not RESULTS_PATH.exists():
-        return None
-    return json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
+def lab_tradeoff(circuity: float, speed: float) -> None:
+    road = HighwayDistanceModel(circuity, speed)
+    c = st.columns([1.3, 1.3, 1, 1])
+    presets = [f"{o} → {d}" for o, d in SHOWCASE_CORRIDORS]
+    o_name, d_name = SHOWCASE_CORRIDORS[presets.index(c[0].selectbox("Trip", presets, index=1, key="m3_trip"))]
+    vehicle_name = c[1].selectbox("Vehicle", list(VEHICLES), key="m3_vehicle")
+    start_soc = c[2].slider("Starting charge (%)", 20, 100, 90, 5, key="m3_start")
+    radius = c[3].slider("Compare chargers within (miles)", 5, 60, 25, 5, key="m3_radius")
+    vehicle = VEHICLES[vehicle_name]
+    result = run_comparison(CITIES[o_name], CITIES[d_name], vehicle_name, float(start_soc), 10.0, None, 30.0,
+                            0.0, (), False, circuity, speed)
+    trip = result.optimal
+    if not trip.feasible or not trip.stops:
+        st.info("This trip needs no charging stop, or has no feasible route. Choose another trip or vehicle.")
+        return
+    labels = [
+        f"Stop {n}: {leg.station.name}, {leg.station.city} {leg.station.state} "
+        f"({leg.charger_power_kw:.0f} kW, {leg.arrive_soc_pct:.0f}% to {leg.charge_to_soc_pct:.0f}%)"
+        for n, leg in enumerate(trip.stops, start=1)
+    ]
+    stop_index = labels.index(st.selectbox("Charging stop to explain", labels, key="m3_stop"))
+    leg = trip.stops[stop_index]
+    with st.spinner("Re-planning the rest of the trip for every departure charge"):
+        sweep = run_sweep(result, f"{o_name}|{d_name}|{start_soc}", stop_index, vehicle_name, circuity, speed)
+        alternatives = nearby_alternatives(trip, stop_index, vehicle, road, get_index(), float(radius))
+    feasible_points = [p for p in sweep if p.total_minutes is not None]
+    best = min(feasible_points, key=lambda p: p.total_minutes)
+    worst = max(feasible_points, key=lambda p: p.total_minutes)
+    others = [a for a in alternatives if not a.is_chosen]
+    better = [a for a in others if a.feasible and a.delta_vs_chosen_minutes < -1.0]
+
+    html(
+        '<div class="ev-verdict"><h2>'
+        f"Leave at {leg.charge_to_soc_pct:.0f}%, after {leg.charge_minutes:.0f} minutes on the charger.</h2><p>"
+        f"Charging to {worst.depart_soc_pct:.0f}% here instead would make the whole trip "
+        f"{worst.total_minutes - best.total_minutes:.0f} minutes longer. Of {len(others)} other "
+        f"charger{'s' if len(others) != 1 else ''} within {radius} miles, {len(better)} would be more than a minute "
+        "faster.</p></div>"
+    )
+
+    left, right = st.columns(2)
+    with left:
+        section("Trip time by departure charge",
+                "Everything before this stop is fixed; the rest of the trip is re-solved for each charge level. "
+                "Leave too early and an extra stop is needed; too late and the charging is slow.")
+        show(charts.departure_sweep_chart(sweep, leg.charge_to_soc_pct, PALETTE), "m3_sweep")
+    with right:
+        section("Minutes on this charger by charge target",
+                "Vertical lines mark where the car's accepted power steps down. Steeper means slower.")
+        show(charts.charge_curve_chart(vehicle, leg.charger_power_kw, leg.arrive_soc_pct, leg.charge_to_soc_pct,
+                                       PALETTE), "m3_curve")
+
+    section(f"This stop against chargers within {radius} miles",
+            "The star marks the optimizer's choice. Each bar is what the stop costs: extra driving, the fixed "
+            "plug-in time, and charging the same energy at that charger's power. Neighbouring stops are held fixed.")
+    show(charts.alternatives_chart(alternatives, PALETTE), "m3_alts")
+    table([{
+        "": "★" if a.is_chosen else "",
+        "Station": a.station.name, "Network": a.station.network, "kW for this car": round(a.usable_power_kw),
+        "Extra miles": round(a.extra_miles, 1), "Charge (min)": round(a.charge_minutes, 1) if a.feasible else None,
+        "Stop total (min)": round(a.stop_minutes, 1) if a.feasible else None,
+        "Against chosen (min)": round(a.delta_vs_chosen_minutes, 1) if a.feasible else None,
+        "Note": a.reason,
+    } for a in alternatives[:25]])
+    html(ui.note_html(
+        "Alternatives are not snapped to the 5% charge grid, so differences under a minute are rounding. The "
+        "optimizer also considers only the fastest station in each 10-mile cell."
+    ))
+
+
+def lab_benchmarks() -> None:
+    results = load_benchmark_results()
+    if results is None:
+        st.warning("No saved benchmark results yet. Run `python -m src.benchmarks --update-evidence` to create them.")
+    else:
+        env = results["environment"]
+        sp = results["spatial_index"]
+        rows = sp["rows"]
+        last = rows[-1]
+        growth = sp.get("growth_exponent", {})
+        identical = all(r["results_identical"] for r in rows)
+        html(
+            '<div class="ev-verdict"><h2>'
+            f"The KD-tree answers a radius query {last['radius_speedup']:.0f} times faster than a linear scan.</h2><p>"
+            f"At {last['n']:,} stations it takes {last['radius_kd_us']:.0f} microseconds against "
+            f"{last['radius_linear_us'] / 1000:.1f} milliseconds, and returns "
+            f"{'exactly the same stations' if identical else 'DIFFERENT stations'} at every size. Its time grows as "
+            f"N to the {growth.get('radius_kd', float('nan')):.2f}; the scan's as N to the "
+            f"{growth.get('radius_linear', float('nan')):.2f}.</p></div>"
+        )
+        html(ui.note_html(
+            f"Saved run from {results['generated_at_utc'][:10]} on Python {env['python']} ({env['machine']}), "
+            f"{results['dataset_stations']:,} real stations."
+        ))
+        c1, c2 = st.columns(2)
+        with c1:
+            section(f"Radius query, {sp['radius_miles']:.0f} miles", "Microseconds per query as the dataset grows.")
+            show(charts.index_scaling_chart(rows, "radius", PALETTE), "m3_radius_chart")
+        with c2:
+            section(f"Corridor query, {sp['buffer_miles']:.0f}-mile buffer",
+                    "Smaller gain: a corridor returns hundreds of stations either way.")
+            show(charts.index_scaling_chart(rows, "corridor", PALETTE), "m3_corridor_chart")
+        table([{
+            "Stations": r["n"], "KD build (ms)": r["kd_build_ms"], "Radius, KD-tree (µs)": r["radius_kd_us"],
+            "Radius, linear (µs)": r["radius_linear_us"], "Radius, NumPy linear (µs)": r["radius_numpy_linear_us"],
+            "Speed-up": f"{r['radius_speedup']}×", "Corridor, KD-tree (µs)": r["corridor_kd_us"],
+            "Corridor, linear (µs)": r["corridor_linear_us"], "Speed-up ": f"{r['corridor_speedup']}×",
+            "Same results": "yes" if r["results_identical"] else "NO",
+        } for r in rows])
+
+    section("Run it on this machine", "Times the KD-tree against the brute-force scan on the real stations.")
+    lc = st.columns([2, 1, 1], vertical_alignment="bottom")
+    sizes = lc[0].multiselect("Dataset sizes", [500, 1000, 2500, 5000, 10000, len(get_stations())],
+                              default=[500, 2500, 10000], key="m3_sizes")
+    n_queries = lc[1].slider("Radius queries", 50, 500, 100, 50, key="m3_nq")
+    if lc[2].button("Run benchmark", type="primary", key="m3_run", width="stretch") and sizes:
+        with st.spinner("Timing both indexes"):
+            st.session_state["live_bench"] = benchmark_spatial_index(
+                get_stations(), sizes, n_queries, max(10, n_queries // 5), repeats=1, include_full=False
+            )
+    live = st.session_state.get("live_bench")
+    if live:
+        l1, l2 = st.columns(2)
+        with l1:
+            show(charts.index_scaling_chart(live["rows"], "radius", PALETTE), "m3_live_radius")
+        with l2:
+            show(charts.index_scaling_chart(live["rows"], "corridor", PALETTE), "m3_live_corridor")
+        same = all(r["results_identical"] for r in live["rows"])
+        html(ui.note_html("Every KD-tree answer in this run was compared with the linear scan: "
+                          + ("all identical." if same else "MISMATCH FOUND.")))
+
+    if results is not None:
+        rt = results["routing"]
+        s = rt["summary"]
+        section("State-Space Dijkstra against greedy on real routes",
+                f"{s['trips']} trips: every showcase corridor with every vehicle, both planners on the same chargers.")
+        k = st.columns(4)
+        k[0].metric("Average time saved", f"{s['mean_saved_min']:.0f} min")
+        k[1].metric("Largest saving", format_minutes(s["max_saved_min"]))
+        k[2].metric("Trips only the optimizer finished", s["greedy_stranded_where_optimal_succeeds"])
+        k[3].metric("Slowest optimizer solve", f"{s['max_optimal_runtime_ms']:.0f} ms")
+        show(charts.savings_chart(rt["rows"], PALETTE), "m3_savings")
+        table([{
+            "Corridor": r["corridor"].replace(" -> ", " → "), "Vehicle": r["vehicle"], "Candidates": r["candidates"],
+            "Optimal (min)": r["optimal_min"], "Stops": r["optimal_stops"], "Solve (ms)": r["optimal_runtime_ms"],
+            "Greedy (min)": str(r["greedy_min"]) if r["greedy_feasible"] else "stranded",
+            "Saved (min)": r["saved_vs_greedy_min"], "Greedy with trim (min)": r["greedy_trim_min"],
+            "Saved against trim (min)": r["saved_vs_greedy_trim_min"],
+        } for r in rt["rows"]])
+        with st.expander("Pruning cost and router scaling"):
+            st.caption("Dominance pruning: extra trip minutes against the unpruned corridor, and solve time.")
+            table([{"Cell (mi)": float(c), **v} for c, v in results["pruning"]["by_cell"].items()])
+            sc = results["router_scaling"]
+            st.caption(f"Router scaling on {sc['corridor'].replace(' -> ', ' → ')} ({sc['vehicle']}).")
+            table(sc["by_candidates"])
+            table(sc["by_soc_step"])
 
 
 def mode_lab(circuity: float, speed: float) -> None:
-    st.title("🔬 Stop Trade-Off & DS&A Benchmark Lab")
-    part_a, part_b = st.tabs(["A · Why this stop? Charge time vs detour", "B · DS&A benchmark explorer"])
-    pal = palette()
-    road = HighwayDistanceModel(circuity, speed)
-
+    st.title("Stop trade-offs and search benchmarks")
+    html(ui.lede_html(
+        "Why the optimizer chose a particular charger and charge level, and how the data structures behind it "
+        "perform on the real dataset."
+    ))
+    part_a, part_b = st.tabs(["Why this stop", "Benchmarks"])
     with part_a:
-        c = st.columns([1.3, 1.3, 1, 1])
-        presets = [f"{o} → {d}" for o, d in SHOWCASE_CORRIDORS]
-        o_name, d_name = SHOWCASE_CORRIDORS[presets.index(c[0].selectbox("Trip", presets, index=1, key="m3_trip"))]
-        vehicle_name = c[1].selectbox("Vehicle", list(VEHICLES), key="m3_vehicle")
-        start_soc = c[2].slider("Starting charge (%)", 20, 100, 90, 5, key="m3_start")
-        radius = c[3].slider("Alternatives within (miles)", 5, 60, 25, 5, key="m3_radius")
-        vehicle = VEHICLES[vehicle_name]
-        result = run_comparison(CITIES[o_name], CITIES[d_name], vehicle_name, float(start_soc), 10.0, None, 30.0,
-                                0.0, (), False, circuity, speed)
-        trip = result.optimal
-        if not trip.feasible or not trip.stops:
-            st.info("This trip has no charging stops to analyse (or no feasible route). Try another combination.")
-        else:
-            labels = [
-                f"Stop {n}: {leg.station.name} — {leg.station.city}, {leg.station.state} "
-                f"({leg.charger_power_kw:.0f} kW, {leg.arrive_soc_pct:.0f}% → {leg.charge_to_soc_pct:.0f}%)"
-                for n, leg in enumerate(trip.stops, start=1)
-            ]
-            stop_index = labels.index(st.selectbox("Charging stop to explain", labels, key="m3_stop"))
-            leg = trip.stops[stop_index]
-            with st.spinner("Re-optimizing the rest of the trip for every departure charge…"):
-                sweep = _cached_sweep(result, f"{o_name}|{d_name}|{start_soc}", stop_index, vehicle_name, circuity, speed)
-                alternatives = nearby_alternatives(trip, stop_index, vehicle, road, get_index(), float(radius))
-            feasible_points = [p for p in sweep if p.total_minutes is not None]
-            best = min(feasible_points, key=lambda p: p.total_minutes)
-            worst = max(feasible_points, key=lambda p: p.total_minutes)
-            m = st.columns(4)
-            m[0].metric("Optimizer leaves at", f"{leg.charge_to_soc_pct:.0f}%", f"after {leg.charge_minutes:.0f} min", delta_color="off")
-            m[1].metric("Best total trip time", format_minutes(best.total_minutes))
-            m[2].metric(f"If it charged to {worst.depart_soc_pct:.0f}% instead", format_minutes(worst.total_minutes),
-                        f"+{worst.total_minutes - best.total_minutes:.0f} min", delta_color="inverse")
-            better = [a for a in alternatives if a.feasible and not a.is_chosen and a.delta_vs_chosen_minutes < -1.0]
-            m[3].metric("Nearby chargers compared", len([a for a in alternatives if not a.is_chosen]),
-                        f"{len(better)} faster by > 1 min", delta_color="off")
-
-            left, right = st.columns(2)
-            with left:
-                st.markdown("**Total trip time vs. departure charge at this stop**")
-                show(charts.departure_sweep_chart(sweep, leg.charge_to_soc_pct, pal), "m3_sweep")
-                st.caption(
-                    "Everything before this stop is fixed; for each departure charge the remaining trip is "
-                    "re-solved by the State-Space Dijkstra router. Leaving too early forces an extra stop; "
-                    "leaving too late pays for slow, tapered charging."
-                )
-            with right:
-                st.markdown("**The knee: minutes on this charger vs. charge target**")
-                show(charts.charge_curve_chart(vehicle, leg.charger_power_kw, leg.arrive_soc_pct, leg.charge_to_soc_pct, pal), "m3_curve")
-                st.caption("Vertical lines mark where the car's accepted power steps down. The slope is minutes per percent — steeper means slower.")
-
-            st.markdown(f"**This stop vs. chargers within {radius} miles** (neighbouring stops held fixed)")
-            show(charts.alternatives_chart(alternatives, pal), "m3_alts")
-            st.caption(
-                "★ = the optimizer's choice. Each bar is what the stop costs: detour driving beyond the shortest "
-                "option, the fixed plug-in overhead, and charging the same energy at that charger's power. "
-                "Alternatives are not snapped to the 5% charge grid, so sub-minute differences are rounding; the "
-                "optimizer also only considers the fastest station per 10-mile cell."
-            )
-            st.dataframe(pd.DataFrame([{
-                "": "★" if a.is_chosen else "",
-                "Station": a.station.name, "Network": a.station.network, "kW for this car": round(a.usable_power_kw),
-                "Extra miles": round(a.extra_miles, 1), "Charge (min)": round(a.charge_minutes, 1) if a.feasible else None,
-                "Stop total (min)": round(a.stop_minutes, 1) if a.feasible else None,
-                "vs chosen (min)": round(a.delta_vs_chosen_minutes, 1) if a.feasible else None,
-                "Note": a.reason,
-            } for a in alternatives[:25]]), hide_index=True, use_container_width=True)
-
+        lab_tradeoff(circuity, speed)
     with part_b:
-        results = load_benchmark_results()
-        if results is None:
-            st.warning("No saved benchmark results. Run `python -m src.benchmarks` to create data/benchmark_results.json.")
-        else:
-            env = results["environment"]
-            st.caption(
-                f"Saved run of `python -m src.benchmarks` — {results['generated_at_utc']}, Python {env['python']}, "
-                f"{env['machine']}, {results['dataset_stations']:,} real stations."
-            )
-            sp = results["spatial_index"]
-            rows = sp["rows"]
-            last = rows[-1]
-            k = st.columns(4)
-            k[0].metric(f"Radius query at N={last['n']:,}", f"{last['radius_kd_us']:.0f} µs", f"{last['radius_speedup']:.0f}× faster than linear")
-            k[1].metric(f"Corridor query at N={last['n']:,}", f"{last['corridor_kd_us'] / 1000:.1f} ms", f"{last['corridor_speedup']:.0f}× faster than linear")
-            growth = sp.get("growth_exponent", {})
-            k[2].metric("Measured growth, KD-tree radius", f"N^{growth.get('radius_kd', float('nan')):.2f}", "linear scan: N^%.2f" % growth.get("radius_linear", float("nan")), delta_color="off")
-            k[3].metric("Result sets identical", "yes" if all(r["results_identical"] for r in rows) else "NO")
-            c1, c2 = st.columns(2)
-            with c1:
-                st.markdown(f"**Radius query ({sp['radius_miles']:.0f} mi) latency vs. dataset size**")
-                show(charts.index_scaling_chart(rows, "radius", pal), "m3_radius_chart")
-            with c2:
-                st.markdown(f"**Corridor query ({sp['buffer_miles']:.0f} mi buffer) latency vs. dataset size**")
-                show(charts.index_scaling_chart(rows, "corridor", pal), "m3_corridor_chart")
-            st.dataframe(pd.DataFrame([{
-                "N": r["n"], "KD build (ms)": r["kd_build_ms"], "Radius KD (µs)": r["radius_kd_us"],
-                "Radius linear (µs)": r["radius_linear_us"], "Radius NumPy linear (µs)": r["radius_numpy_linear_us"],
-                "Speed-up": f"{r['radius_speedup']}×", "Corridor KD (µs)": r["corridor_kd_us"],
-                "Corridor linear (µs)": r["corridor_linear_us"], "Speed-up ": f"{r['corridor_speedup']}×",
-                "Identical results": "yes" if r["results_identical"] else "NO",
-            } for r in rows]), hide_index=True, use_container_width=True)
-
-        st.markdown("**Run it live on this machine**")
-        lc = st.columns([2, 1, 1])
-        sizes = lc[0].multiselect("Dataset sizes N", [500, 1000, 2500, 5000, 10000, len(get_stations())],
-                                  default=[500, 2500, 10000], key="m3_sizes")
-        n_queries = lc[1].slider("Radius queries", 50, 500, 100, 50, key="m3_nq")
-        if lc[2].button("Run live benchmark", type="primary", key="m3_run") and sizes:
-            with st.spinner("Timing KD-tree vs brute-force linear scan on real stations…"):
-                st.session_state["live_bench"] = benchmark_spatial_index(
-                    get_stations(), sizes, n_queries, max(10, n_queries // 5), repeats=1, include_full=False
-                )
-        live = st.session_state.get("live_bench")
-        if live:
-            l1, l2 = st.columns(2)
-            with l1:
-                show(charts.index_scaling_chart(live["rows"], "radius", pal), "m3_live_radius")
-            with l2:
-                show(charts.index_scaling_chart(live["rows"], "corridor", pal), "m3_live_corridor")
-            st.caption("Live run: every KD-tree answer was compared with the linear scan — identical: "
-                       + ("yes" if all(r["results_identical"] for r in live["rows"]) else "NO") + ".")
-
-        if results is not None:
-            rt = results["routing"]
-            s = rt["summary"]
-            st.markdown("**State-Space Dijkstra vs. greedy across showcase routes**")
-            k = st.columns(4)
-            k[0].metric("Trips benchmarked", s["trips"])
-            k[1].metric("Mean time saved", f"{s['mean_saved_min']:.0f} min", f"max {s['max_saved_min']:.0f} min", delta_color="off")
-            k[2].metric("Greedy stranded, optimizer arrived", s["greedy_stranded_where_optimal_succeeds"])
-            k[3].metric("Slowest optimizer run", f"{s['max_optimal_runtime_ms']:.0f} ms")
-            show(charts.savings_chart(rt["rows"], pal), "m3_savings")
-            st.dataframe(pd.DataFrame([{
-                "Corridor": r["corridor"].replace(" -> ", " → "), "Vehicle": r["vehicle"], "Candidates": r["candidates"],
-                "Optimal (min)": r["optimal_min"], "Stops": r["optimal_stops"], "Solve (ms)": r["optimal_runtime_ms"],
-                "Greedy (min)": r["greedy_min"] if r["greedy_feasible"] else "STRANDED",
-                "Saved (min)": r["saved_vs_greedy_min"], "Greedy+trim (min)": r["greedy_trim_min"],
-                "Saved vs trim (min)": r["saved_vs_greedy_trim_min"],
-            } for r in rt["rows"]]).astype({"Greedy (min)": str}), hide_index=True, use_container_width=True)
-            with st.expander("Pruning cost and router scaling"):
-                st.markdown("Dominance pruning: extra trip minutes vs. the unpruned corridor, and solve time.")
-                st.dataframe(pd.DataFrame([{"Cell (mi)": float(c), **v} for c, v in results["pruning"]["by_cell"].items()]),
-                             hide_index=True, use_container_width=True)
-                sc = results["router_scaling"]
-                st.markdown(f"Router scaling on {sc['corridor'].replace(' -> ', ' → ')} ({sc['vehicle']}).")
-                st.dataframe(pd.DataFrame(sc["by_candidates"]), hide_index=True, use_container_width=True)
-                st.dataframe(pd.DataFrame(sc["by_soc_step"]), hide_index=True, use_container_width=True)
-
-
-@st.cache_resource(max_entries=64, show_spinner=False)
-def _cached_sweep(_result: TripComparison, trip_key: str, stop_index: int, vehicle_name: str, circuity: float,
-                  speed: float) -> List[Any]:
-    """Sweep for one stop. ``_result`` is not hashed, so ``trip_key`` identifies the trip."""
-    return departure_soc_sweep(_result.optimal, stop_index, VEHICLES[vehicle_name], HighwayDistanceModel(circuity, speed),
-                               _result.candidate_set.candidates)
+        lab_benchmarks()
 
 
 # ======================================================================== main
 MODES = {
-    "1 · Trip Optimizer": mode_trip_optimizer,
-    "2 · Charger Deserts": mode_charger_deserts,
-    "3 · Trade-Off & DS&A Lab": mode_lab,
+    "Trip optimizer": mode_trip_optimizer,
+    "Charger deserts": mode_charger_deserts,
+    "Trade-off lab": mode_lab,
 }
 
 
 def main() -> None:
     with st.sidebar:
-        st.markdown("## ⚡ EV Trip Optimizer")
-        mode = st.radio("Mode", list(MODES), key="mode", label_visibility="collapsed")
+        html(ui.sign_html("EV Trip Optimizer", "Fastest route across 15,995 real U.S. fast chargers"))
+        mode = st.radio("View", list(MODES), key="mode")
         st.divider()
     circuity, speed = model_settings()
     MODES[mode](circuity, speed)
@@ -624,12 +587,11 @@ def main() -> None:
         st.divider()
         meta = load_metadata()
         summary = summarize(get_stations())
-        st.caption(
-            f"**Data:** {summary['stations']:,} public, available U.S. DC fast-charging stations "
-            f"({summary['dc_fast_ports']:,} ports, {summary['networks']} networks) from the AFDC API, "
-            f"snapshot {meta['fetched_at_utc'][:10]}. Charger power was imputed for "
-            f"{summary['imputed_count']} stations ({summary['imputed_pct']:.2f}%). "
-            "Routing uses a circuity-adjusted distance model, not turn-by-turn roads."
+        html(
+            '<p class="ev-side-note">'
+            f"{summary['stations']:,} public, available DC fast-charging stations from the U.S. Alternative Fuels "
+            f"Data Center, fetched {meta['fetched_at_utc'][:10]}. Charger power was estimated for "
+            f"{summary['imputed_count']} of them. Distances are modelled, not turn-by-turn.</p>"
         )
 
 

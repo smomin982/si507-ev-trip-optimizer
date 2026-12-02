@@ -227,7 +227,7 @@ consequences, both measured in 3.4(b):
 
 A concrete case from the committed data — **Hyundai Ioniq 5, Denver → Salt Lake City**: greedy stops at a
 62 kW charger in Meeker, CO and a 50 kW charger in Roosevelt, UT, charging to 80% each time (52 minutes
-each). The optimizer drives 4 miles further to use a 250 kW charger in Craig, CO (16% → 65%, 10 minutes)
+each). The optimizer drives 3.5 miles further to use a 250 kW charger in Craig, CO (16% → 65%, 10 minutes)
 and a 350 kW charger in Vernal, UT (12% → 75%, 14 minutes). Same number of stops, 76.6 minutes saved.
 
 | Operation | State-Space Dijkstra | Greedy heuristic |

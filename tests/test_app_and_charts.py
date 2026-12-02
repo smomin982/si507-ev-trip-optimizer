@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from src import charts
+from src import charts, ui
 from src.cities import get_city
 from src.corridor_analysis import CorridorAnalyzer
 from src.models import get_vehicle
@@ -119,31 +119,99 @@ def _run_app(mode: str):
     return app
 
 
-def test_app_mode_1_trip_optimizer_renders() -> None:
-    app = _run_app("1 · Trip Optimizer")
-    labels = [m.label for m in app.metric]
-    assert "Time saved by the optimizer" in labels and "Total time" in labels
-    assert any("Ann Arbor, MI → New York, NY" in h.value for h in app.subheader)
-    # Change the vehicle to the Leaf on Chicago -> Austin: the correctness win must show.
+def _page_text(app) -> str:
+    return "\n".join(str(m.value) for m in app.markdown)
+
+
+def test_app_trip_optimizer_renders() -> None:
+    app = _run_app("Trip optimizer")
+    assert app.title[0].value == "Ann Arbor, MI to New York, NY"
+    text = _page_text(app)
+    assert "The optimizer arrives 33 min sooner." in text
+    assert 'class="ev-compare"' in text and "Arrives" in text
+    assert "compatible chargers lie within 30 miles" in text
+    # Chicago -> Austin in a Nissan Leaf: the correctness win must be stated in words.
     app.sidebar.selectbox(key="m1_preset").set_value("Chicago, IL → Austin, TX")
     app.sidebar.selectbox(key="m1_vehicle").set_value("Nissan Leaf (40 kWh)")
     app.run()
     assert not app.exception, app.exception
-    assert any("Stranded" in e.value for e in app.error)
-    assert "Correctness win" in [m.label for m in app.metric]
+    text = _page_text(app)
+    assert "Greedy strands the car." in text and "Stranded" in text
+    assert "the corridor was widened to 120 miles" in text
 
 
-def test_app_mode_2_charger_deserts_renders() -> None:
-    app = _run_app("2 · Charger Deserts")
+def test_app_charger_deserts_renders() -> None:
+    app = _run_app("Charger deserts")
     labels = [m.label for m in app.metric]
-    assert "Largest gap" in labels and "Single points of failure" in labels
-    app.sidebar.selectbox(key="m2_minkw").set_value("≥ 350 kW")
+    assert "Largest gap" in labels and "Charger deserts" in labels
+    assert "cannot be crossed" in _page_text(app)  # Seattle -> Bozeman, Bolt, 30-mile corridor
+    app.sidebar.selectbox(key="m2_minkw").set_value("350 kW or more")
+    app.sidebar.slider(key="m2_buffer").set_value(100)
     app.run()
     assert not app.exception, app.exception
 
 
-def test_app_mode_3_lab_renders() -> None:
-    app = _run_app("3 · Trade-Off & DS&A Lab")
-    labels = [m.label for m in app.metric]
-    assert "Optimizer leaves at" in labels
-    assert "Trips benchmarked" in labels and "Result sets identical" in labels
+def test_app_trade_off_lab_renders() -> None:
+    app = _run_app("Trade-off lab")
+    text = _page_text(app)
+    assert "Leave at 65%, after 10 minutes on the charger." in text
+    assert "times faster than a linear scan" in text
+    assert "Trips only the optimizer finished" in [m.label for m in app.metric]
+
+
+# -------------------------------------------------------------- visual identity
+def test_verdict_states_the_result_in_plain_words(denver_trip) -> None:
+    headline, explanation, bad = ui.verdict(denver_trip.optimal, denver_trip.greedy)
+    assert headline == "The optimizer arrives 1 h 17 min sooner."
+    assert "250 and 350 kW chargers where greedy uses 50 and 62 kW" in explanation
+    assert "never charging past 75%" in explanation and "3.5 extra miles" in explanation
+    assert bad is False
+
+
+def test_verdict_covers_stranded_tie_and_no_route() -> None:
+    from src.router import GreedyEVRouter, StateSpaceEVRouter
+    from tests.helpers import dead_end_corridor, place
+
+    sc = dead_end_corridor()
+    optimal = StateSpaceEVRouter(sc.vehicle, sc.road).route(sc.origin, sc.destination, sc.stations, 90.0)
+    greedy = GreedyEVRouter(sc.vehicle, sc.road).route(sc.origin, sc.destination, sc.stations, 90.0)
+    headline, explanation, bad = ui.verdict(optimal, greedy)
+    assert headline.startswith("Greedy strands the car. The optimizer arrives in") and not bad
+    assert "S2 (350 kW)" in explanation
+    table = ui.comparison_table_html([("Optimal", "#2a78d6", optimal, 1.0), ("Greedy", "#eb6834", greedy, 0.1)])
+    assert table.count("<tr>") == 3 and "&#10005; Stranded" in table and "&#10003; Arrives" in table
+    # A trip short enough to need no charging is a tie.
+    short = (StateSpaceEVRouter(sc.vehicle, sc.road).route(sc.origin, place("Near", 60), sc.stations, 90.0),
+             GreedyEVRouter(sc.vehicle, sc.road).route(sc.origin, place("Near", 60), sc.stations, 90.0))
+    assert ui.verdict(*short)[0] == "Both plans take the same time on this trip."
+    # No chargers at all and a destination out of range: neither planner has a route.
+    none = (StateSpaceEVRouter(sc.vehicle, sc.road).route(sc.origin, sc.destination, [], 90.0),
+            GreedyEVRouter(sc.vehicle, sc.road).route(sc.origin, sc.destination, [], 90.0))
+    headline, _, bad = ui.verdict(*none)
+    assert headline == "No route keeps this car above its reserve." and bad
+    assert "No route" in ui.comparison_table_html([("Optimal", "#000", none[0], 0.0)])
+
+
+def test_html_builders_escape_untrusted_text() -> None:
+    """Station and city names come from an external dataset, so they must never be injected as markup."""
+    assert "<script>" not in ui.section_html("<script>alert(1)</script>", "a < b")
+    assert "&lt;script&gt;" in ui.section_html("<script>alert(1)</script>")
+    assert "&amp;" in ui.sign_html("Tom & Jerry", "x") and "&lt;" in ui.note_html("<b>") and "&lt;" in ui.lede_html("<i>")
+    assert "\n    " not in ui.section_html("Title", "Note"), "indented HTML would render as a Markdown code block"
+
+
+def test_stylesheet_and_theme_config_agree() -> None:
+    """The colours named in src/ui.py are the ones the Streamlit theme file uses."""
+    config = (Path(APP).parent / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+    assert f'primaryColor = "{ui.SIGN_GREEN}"' in config and f'backgroundColor = "{ui.PAPER}"' in config
+    assert f'textColor = "{ui.INK}"' in config and f'primaryColor = "{ui.SIGN_YELLOW}"' in config
+    assert 'base = "light"' in config and "Overpass" in config
+    assert charts.LIGHT.surface == ui.PAPER and charts.LIGHT.text == ui.INK
+    assert ui.APP_CSS.count("{") == ui.APP_CSS.count("}")
+
+
+def test_strip_map_places_every_stop(denver_trip) -> None:
+    figure = charts.strip_map(denver_trip.optimal, denver_trip.greedy, charts.LIGHT)
+    stops = [t for t in figure.data if t.name and t.name.startswith("Charger ")]
+    assert sum(len(t.x) for t in stops) == denver_trip.optimal.num_stops + denver_trip.greedy.num_stops
+    assert all(0 < x < denver_trip.greedy.total_distance_miles + 10 for t in stops for x in t.x)
