@@ -113,4 +113,7 @@ def test_ai_log_has_dated_entries_with_the_required_parts() -> None:
         assert "**What I asked the model to do:**" in entry
         assert "**What I kept, what I changed, and why:**" in entry
         assert "**My notes:**" in entry
-    assert "TODO (me)" in AI_LOG
+        notes = entry.split("**My notes:**", 1)[1]
+        for marker in ("DRAFT —", "[VERIFY BEFORE KEEPING]", "[MY OWN VIEW NEEDED]"):
+            assert marker not in notes, f"unfinished draft marker {marker!r} left in AI_LOG.md"
+    assert "TODO (me)" not in AI_LOG

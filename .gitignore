@@ -9,3 +9,5 @@ data/raw/
 *.raw.json
 benchmark_output/
 .claude/
+# Course submission files (kept out of the repository)
+submission/

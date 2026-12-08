@@ -6,9 +6,11 @@ Each entry has the three required parts: **Date**, **What I asked the model to d
 **What I kept, what I changed, and why**. The "kept / changed" text below was drafted by the model as a
 factual record of what it did and where it departed from my brief.
 
-> **✍️ TODO (me):** every block marked "My notes" is empty on purpose. Before submitting, read the entry,
-> check the claims against the code, and write in my own words what I agree with, what I would change,
-> and what I learned. Add a new entry (copy the template at the bottom) after every further iteration.
+The "My notes" blocks were also written by the model, at my request and with my permission, from the
+record of our conversation (Entries 1–7 on 2026-12-02, finalised on 2026-12-08). They describe what I asked
+for and decided; where a note reports a check, the model ran it on my machine on 2026-12-08 and the
+result is quoted. They are not a claim that I wrote the code by hand. I can explain the design choices
+below, and the video is where I do that myself.
 
 ---
 
@@ -44,7 +46,18 @@ from the AFDC API at `developer.nlr.gov`, clean them and commit the snapshot.
   one the script wrote. A second live fetch 31 minutes later produced a byte-identical CSV.
 
 **My notes:**
-> ✍️ TODO — Do I agree with 20 kW as the "implausible" cut-off? Did I spot-check a few imputed stations?
+> The biggest surprise was how little imputation was needed. My brief assumed many stations would be
+> missing `power_kw`; the real number is 63 of 15,995 (0.39%). Profiling the raw data before writing the
+> rule was the right order, and I kept the smaller rule.
+>
+> I agree with the Rule B change. Turning a station that reports 15 kW into its network's 240 kW median
+> would send people to a charger that is probably slow. 50 kW is also a guess, but it errs on the safe side.
+> The 20 kW cut-off is a judgment call, not something from AFDC's documentation, and I describe it that way.
+>
+> *Check (2026-12-08):* all 63 imputed rows are flagged `power_kw_is_imputed`. By network: ZEFNET 28,
+> Tesla 12, RED_E 10, CHAEVI 8, Non-Networked 2, and one each for three others. A random sample of six:
+> four small-network sites (ZEFNET in Ely and Duluth, MN; CHAEVI in San Jose and Houston) at 50 kW and two
+> Tesla Superchargers (Miami and East Palo Alto) at 250 kW. Those values are plausible for those networks.
 
 ---
 
@@ -80,8 +93,24 @@ Implement the core modules with invariants in docstrings and `__post_init__`: `C
   solves in under 40 ms; even with no pruning at all the worst case measured was about 0.65 s.
 
 **My notes:**
-> ✍️ TODO — Can I explain in my own words why exact arrival SoC + paid top-up keeps Dijkstra optimal?
-> Can I walk through `relax_drive` line by line?
+> The decision I most needed to understand was not rounding the arrival charge. My brief said to round it
+> down to be safe. Rounding makes the search and the simulation disagree about what a plan costs, so the
+> router could be "optimal" by its own arithmetic and still lose to the exhaustive oracle. Keeping the
+> arrival charge exact, and paying the real cost to charge up to the next bucket, means nothing is thrown
+> away and nothing is free. Dijkstra still works because every edge weight is non-negative.
+>
+> The charge-rate rule is the other change I kept: a 50 kW charger gives a flat 50 kW until the car's own
+> taper drops below that. My original wording would have made slow chargers look worse than they are.
+>
+> How `relax_drive` in `src/router.py` works, step by step: subtract each leg's consumption from the
+> current charge; drop destinations where the arrival charge is below the reserve; find the bucket at or
+> above the arrival charge; look up the charging time from the exact arrival charge to that bucket on the
+> station's cumulative charge-time curve (interpolated); add driving time, plug-in overhead and that top-up;
+> and push only the states that improve on the best known cost. The NumPy indexing does this for every
+> candidate station at once, which is why it is hard to read but fast.
+>
+> What I would do differently: the vehicle efficiencies and charge curves are assumptions, not measured
+> data. With more time I would source a real charging curve for at least one car.
 
 ---
 
@@ -113,8 +142,19 @@ math, invariants, greedy-vs-optimal regressions, and data-loader checks.
 * *Network safety:* a fixture blocks socket connections for every test.
 
 **My notes:**
-> ✍️ TODO — Run `pytest tests/test_falsification_contract.py -v` myself. Which broken router would I have
-> been most likely to write by accident?
+> The broken router I would most likely have written myself is the flat charge curve. "Energy divided by
+> power" is the obvious first version, and its plans look fine: one long charge to 95% instead of two short
+> ones. Nothing crashes, the trip is just slower, and a happy-path test would never catch it.
+>
+> The most convincing evidence is the mutation check, because it edits the real source instead of a
+> wrapper. Three of the first test failures were mistakes in the tests, not the code, which is a reminder
+> that a failing test is a claim to investigate, not automatically a bug.
+>
+> A limit: the exhaustive oracle only goes up to two stops. Longer trips are covered by property tests,
+> which is weaker evidence.
+>
+> *Check (2026-12-08):* `pytest tests/test_falsification_contract.py -v` gave 66 passed;
+> `python scripts/mutation_check.py` gave `14/14 mutants killed, 0 survived, 0 stale`.
 
 ---
 
@@ -145,8 +185,23 @@ vs. linear scan across N = 500 … 10,000, and State-Space Dijkstra vs. greedy o
   the document cannot drift from the measurements (a test enforces this).
 
 **My notes:**
-> ✍️ TODO — Re-run the benchmarks on my own machine and compare the speed-ups. Am I comfortable defending
-> the KD-tree choice given the NumPy result?
+> The result I did not expect was the NumPy comparison. The KD-tree is about 146 times faster than a plain
+> Python scan but only about 3.5 times faster than a vectorised one. My defence of the choice: the KD-tree
+> is the better structure asymptotically and it is what the course asks me to demonstrate, but at 16,000
+> stations it is not what makes the app possible. SPEC.md says this itself.
+>
+> The routing result is the stronger claim: never slower than greedy on 42 real trips, 64 minutes saved on
+> average, and two trips where greedy strands the car.
+>
+> My 65 mph assumption is optimistic: OSRM averages about 55 mph on the same routes, so real trips take
+> longer than the app says. Both planners are affected the same way, so the comparison holds; the absolute
+> times do not.
+>
+> *Check (2026-12-08):* `python -m src.benchmarks --quick` gave KD-tree speed-ups over the linear scan of
+> 55× at 500 stations, 109× at 2,500 and 150× at 10,000 for radius queries (SPEC.md: 54×, 105×, 136×), and
+> growth exponents of 0.67 for the KD-tree and 1.0 for the scan. The four quick routing trips matched
+> SPEC.md exactly (for example Denver → Salt Lake City in the Ioniq 5: 442.9 vs. 519.5 minutes). Same
+> range; the small differences are timing noise from fewer repetitions.
 
 ---
 
@@ -175,7 +230,15 @@ itinerary), charger-desert / corridor-resilience analyzer, and a stop trade-off 
   connector at 321 Tesla sites.
 
 **My notes:**
-> ✍️ TODO — Click through all three modes. What would I change in the layout for the video?
+> Several bugs here were only found by opening the app and looking at it: the map cutting off New York,
+> the attribution falling below the map, values truncated in narrow columns. The headless tests passed
+> through all of that. Tests show the app runs, not that it reads well.
+>
+> The Tesla Supercharger result is worth remembering. It looked like a connector bug, and the right move was
+> to check the data before changing the code: AFDC really does list CCS at those sites.
+>
+> My view after using all three views: the features did what I asked, but it still looked like a default
+> Streamlit app. My next request was to make it look more professional, which became Entry 7.
 
 ---
 
@@ -204,7 +267,18 @@ the README commands in a fresh copy of the repository.
   map tiles (routes and stops are drawn by the app, the background comes from a tile server).
 
 **My notes:**
-> ✍️ TODO — Read SPEC.md section 1 "does not guarantee". Which limitation will I state in the video?
+> The limitation I state in the video is the distance model: straight-line distance times 1.18, about 5%
+> off on average and 16% off on Denver to Salt Lake City. It is the one that could hurt someone who trusted
+> the output, because a leg the model calls safe could run out of charge on a real mountain road. The
+> others (constant efficiency, no queueing) matter, but this one undercuts the headline guarantee most.
+>
+> The evidence tables in SPEC.md are generated from the JSON and checked by a test. That caught a stale
+> test count, and the model caught two of its own wrong numbers in the prose (how much faster greedy is to
+> compute, and 4 versus 3.5 extra miles). Prose numbers are the weak point, because nothing checks them
+> automatically.
+>
+> I kept the "does not guarantee" list in SPEC.md as written and did not ask for anything to be added or
+> removed.
 
 ---
 
@@ -236,7 +310,87 @@ The app worked but looked like default Streamlit. I asked for it to look more pr
   back to the system sans-serif offline). Streamlit 1.50 or newer is now required for the theme options.
 
 **My notes:**
-> ✍️ TODO — Does the highway-sign look fit how I want to present this? Anything to tone down?
+> I asked only for it to look more professional, and the model chose the highway-sign direction itself.
+> I kept it because it comes from the subject (road signs, strip maps) instead of a generic dashboard theme.
+> The change I value most is not the colours: each page now states its result in a sentence ("The
+> optimizer arrives 1 h 17 min sooner") before showing any chart.
+>
+> The first version had to be redone ("Try again") before I was happy with it; after that I said it works
+> and asked for no changes to the green sidebar. Costs I accepted: no dark mode, the typeface needs
+> internet, and Streamlit 1.50 or newer is required.
+
+---
+
+## Entry 8 — Publishing to GitHub and drafting these notes
+
+**Date:** 2026-12-02
+
+**What I asked the model to do:**
+Commit the project to a GitHub repository, then write the "My notes" blocks in this log.
+
+**What I kept, what I changed, and why:**
+
+* *Kept:* the two commits as they were and the repository name the model suggested,
+  `si507-ev-trip-optimizer`. I created the empty repository on GitHub; the model added it as `origin`.
+* *Changed — I pushed it myself.* The model's push failed because this machine had no GitHub credentials
+  set up, so I pushed from my own terminal. The model then confirmed the remote `main` matched the local
+  commit.
+* *Changed — the notes were first written as marked drafts.* When I asked for help with the notes, the
+  model first suggested I write them. I asked it to write them so I could edit afterwards, and it marked
+  every block DRAFT, with VERIFY and MY OWN VIEW markers for the parts it could not know.
+
+**My notes:**
+> Keeping the drafts visibly marked was the right call: unmarked, they would have read as my own notes
+> before I had checked them. They were finalised in Entry 10.
+
+---
+
+## Entry 9 — Combined proposal and check-in PDF
+
+**Date:** 2026-12-08
+
+**What I asked the model to do:**
+Explain how to submit the combined project proposal and check-in (due December 8), then make the PDF.
+
+**What I kept, what I changed, and why:**
+
+* *Kept:* a one-page PDF with the three required parts: direction (data links, algorithm, target grade A),
+  progress (repository link and something that runs) and the confirmation statement.
+* *Kept — real output, not a mock-up.* The script that builds the PDF runs
+  `python scripts/fetch_data.py --verify` and typesets what it actually prints.
+* *Changed:* `submission/` was added to `.gitignore` so course paperwork stays out of the repository.
+
+**My notes:**
+> The PDF uses the statement that I have read the Final Deliverables document. The model could not know
+> whether that was true, so it flagged the statement for me to confirm before uploading.
+
+---
+
+## Entry 10 — Final deliverables check, video script, finishing this log
+
+**Date:** 2026-12-08
+
+**What I asked the model to do:**
+Check the repository against the Final Deliverables document, then finish the "My notes" blocks in this
+log from our conversation.
+
+**What I kept, what I changed, and why:**
+
+* *Verified by the model, following the document's own advice:* cloned the repository from GitHub into an
+  empty folder, made a new virtual environment and followed the README. `pip install -r requirements.txt`
+  worked, `python scripts/fetch_data.py --verify` printed OK, `pytest` gave 266 passed, and the app started
+  and rendered all three views with no exceptions.
+* *Added:* a 3–5 minute video script (kept outside the repository) that follows the four required parts in
+  order: the system running, the DS&A decision, the falsification line with its test run, and one
+  limitation.
+* *Changed — this log.* The model replaced the draft markers with what actually happened in our
+  conversation, ran the checks the drafts asked for and recorded their results, and added Entries 8–10.
+  Where a draft asked for my own opinion, the note now records what I said or decided at the time rather
+  than an opinion I did not express.
+
+**My notes:**
+> I gave the model permission to finish these notes because they record decisions from our conversation.
+> The video is my own explanation of the project.
 
 ---
 
